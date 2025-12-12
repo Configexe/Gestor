@@ -1,0 +1,873 @@
+<#
+.SYNOPSIS
+    Amigo Gestor v1.3.2 (Intra-Day Edition).
+    
+.DESCRIPTION
+    Versão completa com Timeline de Intra-Horários restaurada.
+    
+    CHANGELOG v1.3.2:
+    - FEATURE: Editor de Intra-Horários (Timeline) dentro do Modal do Dia.
+    - FEATURE: Visualização gráfica de pausas/almoço.
+    - FEATURE: Cálculo preciso de horas baseado nos blocos da timeline.
+    - FIX: Integração da timeline com o banco de dados existente.
+    
+.NOTES
+    Desenvolvido por Jeff (Time de Experiência).
+#>
+
+$BaseDir = if ($PSScriptRoot) { $PSScriptRoot } else { $PWD.Path }
+$OutputPath = Join-Path $BaseDir "AmigoGestor_v1.3.2_Intra.html"
+
+Write-Host "Gerando v1.3.2 em: $OutputPath" -ForegroundColor Green
+
+$HtmlContent = @'
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Amigo Gestor v1.3.2</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+        :root {
+            /* SICREDI PALETTE */
+            --primary: #39B54A; 
+            --primary-dark: #298C36;
+            --primary-light: #EBFAED;
+            --secondary: #003818; 
+            
+            --bg-body: #F3F4F6;
+            --bg-card: #FFFFFF;
+            --text-main: #1F2937;
+            --text-muted: #6B7280;
+            --border: #E5E7EB;
+            
+            /* Status */
+            --success: #10B981; --success-bg: #D1FAE5;
+            --warning: #F59E0B; --warning-bg: #FEF3C7;
+            --danger: #EF4444; --danger-bg: #FEE2E2;
+            
+            /* Timeline Colors */
+            --tm-work: #39B54A;
+            --tm-lunch: #3B82F6;
+            --tm-break: #F59E0B;
+            --tm-other: #6B7280;
+            
+            /* Events */
+            --c-vacation: #F59E0B;
+            --c-sick: #EF4444;
+            --c-holiday: #E0F2FE;
+            --c-bday: #FCE7F3;
+        }
+
+        body.dark-mode {
+            --primary: #39B54A;
+            --primary-dark: #4ACA5C;
+            --primary-light: #064E3B;
+            --secondary: #FFFFFF;
+            --bg-body: #0F172A;
+            --bg-card: #1E293B;
+            --text-main: #F3F4F6;
+            --text-muted: #94A3B8;
+            --border: #334155;
+            --c-holiday: #172554;
+            --danger-bg: #450A0A;
+        }
+
+        * { box-sizing: border-box; outline: none; }
+        body { margin: 0; font-family: 'Inter', sans-serif; background: var(--bg-body); color: var(--text-main); height: 100vh; display: flex; overflow: hidden; font-size: 13px; transition: background 0.3s; }
+
+        /* LAYOUT */
+        .app { display: flex; width: 100%; height: 100%; }
+        .sidebar { width: 260px; background: var(--bg-card); border-right: 1px solid var(--border); display: flex; flex-direction: column; z-index: 20; }
+        .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+
+        /* SIDEBAR */
+        .brand { padding: 20px; font-size: 1.2rem; font-weight: 800; color: var(--secondary); display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
+        .brand span { color: var(--primary); }
+        .sb-content { flex: 1; overflow-y: auto; padding: 15px; }
+        
+        .sb-group { margin-bottom: 25px; }
+        .sb-label { font-size: 0.7rem; text-transform: uppercase; font-weight: 700; color: var(--text-muted); margin-bottom: 8px; }
+        
+        .btn-nav { width: 100%; text-align: left; padding: 10px; border: none; background: transparent; cursor: pointer; color: var(--text-main); font-weight: 500; border-radius: 6px; transition: 0.2s; display: flex; align-items: center; gap: 10px; }
+        .btn-nav:hover { background: var(--primary-light); color: var(--primary-dark); }
+        
+        .team-list { list-style: none; padding: 0; }
+        .team-item { padding: 8px 10px; cursor: pointer; color: var(--text-muted); display: flex; justify-content: space-between; border-radius: 4px; border-left: 3px solid transparent; }
+        .team-item:hover { background: var(--bg-body); }
+        .team-item.active { background: var(--primary-light); color: var(--text-main); font-weight: 600; border-left-color: var(--primary); }
+
+        .sb-footer { padding: 15px; border-top: 1px solid var(--border); text-align: center; font-size: 0.7rem; color: var(--text-muted); }
+
+        /* HEADER */
+        .toolbar { height: 60px; background: var(--bg-card); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; padding: 0 20px; flex-shrink: 0; }
+        .date-nav { display: flex; align-items: center; gap: 15px; font-size: 1.1rem; font-weight: 600; color: var(--text-main); }
+        .arrow { cursor: pointer; padding: 5px 10px; border-radius: 4px; }
+        .arrow:hover { background: var(--primary-light); color: var(--primary); }
+
+        .search-box input { padding: 8px 10px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-body); color: var(--text-main); width: 200px; }
+
+        /* PANELS */
+        .strat-panel { background: var(--bg-card); border-bottom: 1px solid var(--border); overflow: hidden; height: 0; transition: height 0.3s ease; }
+        .strat-panel.open { height: auto; padding-bottom: 10px; }
+        
+        .month-cards { display: flex; gap: 15px; padding: 20px; overflow-x: auto; }
+        .m-card { background: var(--bg-body); min-width: 140px; padding: 10px; border-radius: 8px; border: 1px solid var(--border); cursor: pointer; position: relative; }
+        .m-card:hover { border-color: var(--primary); transform: translateY(-2px); transition: 0.2s; }
+        .mc-title { font-weight: 700; font-size: 0.9rem; display: block; margin-bottom: 5px; }
+        .mc-stat { font-size: 0.75rem; color: var(--text-muted); display: flex; justify-content: space-between; }
+        .mc-dot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; }
+
+        .chart-wrap { padding: 20px; display: flex; align-items: flex-end; gap: 4px; height: 200px; }
+        .bar-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+        .bar { background: var(--primary); opacity: 0.8; border-radius: 2px 2px 0 0; transition: height 0.3s; min-height: 2px; }
+        .bar:hover { opacity: 1; }
+        
+        /* GRID */
+        .grid-wrap { flex: 1; overflow: auto; background: var(--bg-card); }
+        .grid { display: grid; grid-template-columns: 200px repeat(31, minmax(40px, 1fr)); grid-auto-rows: 50px; }
+        
+        .cell { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: center; position: relative; font-size: 0.8rem; background: var(--bg-card); color: var(--text-main); }
+        .h-corner { position: sticky; left: 0; top: 0; z-index: 30; background: var(--bg-body); font-weight: 700; border-bottom: 2px solid var(--border); border-right: 2px solid var(--border); color: var(--secondary); }
+        .h-col { position: sticky; top: 0; z-index: 10; background: var(--bg-body); flex-direction: column; border-bottom: 2px solid var(--border); font-size: 0.75rem; }
+        .h-row { position: sticky; left: 0; z-index: 20; background: var(--bg-card); justify-content: space-between; padding: 0 10px; border-right: 2px solid var(--border); font-weight: 600; border-left: 4px solid transparent; }
+        
+        .weekend { background: var(--bg-body); }
+        .holiday { background: var(--c-holiday) !important; }
+        .today-col { background: var(--primary-light) !important; border-left: 1px solid var(--primary); border-right: 1px solid var(--primary); }
+        .today-flag { position: absolute; top: -20px; background: var(--primary); color: white; padding: 2px 6px; font-size: 0.6rem; border-radius: 4px; }
+
+        .shift { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; transition: 0.1s; gap: 1px; }
+        .shift:hover { background: var(--primary-light); }
+        
+        /* Badges */
+        .bdg { font-size: 0.65rem; padding: 1px 4px; border-radius: 3px; font-weight: 600; }
+        .b-off { background: var(--border); color: var(--text-muted); }
+        .bdg-vac { background: var(--c-vacation); color: white; }
+        .bdg-sick { background: var(--c-sick); color: white; }
+        .bdg-swap { background: var(--warning); color: #fff; animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; } }
+
+        /* COMPONENTS */
+        .btn { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 0.85rem; display: inline-flex; align-items: center; gap: 5px; justify-content: center; transition: 0.2s; }
+        .btn-p { background: var(--primary); color: white; } .btn-p:hover { background: var(--primary-dark); }
+        .btn-d { background: var(--danger-bg); color: var(--danger); }
+        .btn-g { background: transparent; border: 1px solid var(--border); color: var(--text-muted); }
+        
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 50; display: none; align-items: center; justify-content: center; backdrop-filter: blur(3px); }
+        .modal-overlay.open { display: flex; }
+        .modal { background: var(--bg-card); width: 500px; max-height: 90vh; border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.2); }
+        .modal-head { padding: 15px; border-bottom: 1px solid var(--border); font-weight: 700; display: flex; justify-content: space-between; }
+        .modal-body { padding: 20px; overflow-y: auto; }
+        
+        .row { display: flex; gap: 10px; margin-bottom: 10px; }
+        .col { flex: 1; }
+        label { display: block; font-size: 0.7rem; font-weight: 700; margin-bottom: 3px; color: var(--text-muted); }
+        input, select { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-body); color: var(--text-main); }
+
+        #toast-box { position: fixed; top: 20px; right: 20px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
+        .toast { background: var(--bg-card); padding: 10px 20px; border-radius: 6px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); border-left: 4px solid var(--primary); font-weight: 500; animation: slideIn 0.3s; }
+        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+        
+        /*CSS */
+        .timeline-box { border: 1px solid var(--border); background: var(--bg-body); padding: 10px; border-radius: 6px; margin-top: 10px; }
+        .tl-bar { display: flex; height: 12px; width: 100%; background: #ddd; border-radius: 6px; overflow: hidden; margin-bottom: 10px; }
+        .tl-seg { height: 100%; transition: width 0.3s; }
+        .bg-work { background: var(--tm-work); }
+        .bg-lunch { background: var(--tm-lunch); }
+        .bg-break { background: var(--tm-break); }
+        .bg-other { background: var(--tm-other); }
+        
+        .tl-list { display: flex; flex-direction: column; gap: 5px; max-height: 200px; overflow-y: auto; }
+        .tl-item { display: flex; gap: 5px; align-items: center; background: var(--bg-card); padding: 5px; border-radius: 4px; border: 1px solid var(--border); }
+        .tl-item input[type=time] { padding: 4px; width: 80px; }
+        .tl-item select { padding: 4px; flex: 1; }
+        
+        .hidden { display: none !important; }
+        .t-main { font-weight: 700; font-size: 0.85rem; }
+        .t-sub { font-size: 0.7rem; color: var(--text-muted); }
+    </style>
+</head>
+<body>
+
+<div id="toast-box"></div>
+
+<div class="app">
+    <aside class="sidebar">
+        <div class="brand"><span>☺</span> Amigo <span>Gestor</span> <small style="font-size:0.6rem; opacity:0.6; margin-left:5px">v1.3.2</small></div>
+        <div class="sb-content">
+            <div class="sb-group">
+                <div class="sb-label">Operação</div>
+                <button class="btn-nav" onclick="app.toggleStratView()"><span>📈</span> Visão 6 Meses</button>
+                <button class="btn-nav" onclick="app.toggleCoverageChart()"><span>📊</span> Cobertura Horária</button>
+            </div>
+            <div class="sb-group">
+                <div class="sb-label">Gestão</div>
+                <button class="btn-nav" onclick="app.editEmp(null)"><span>👤</span> Novo Colaborador</button>
+                <button class="btn-nav" onclick="app.openVacationManager()"><span>🏖️</span> Gestão de Férias</button>
+                <button class="btn-nav" onclick="app.copyLastMonth()"><span>📋</span> Copiar Mês Anterior</button>
+            </div>
+            <div class="sb-group">
+                <div class="sb-label">Ferramentas</div>
+                <button class="btn-nav" onclick="app.openImport()"><span>📤</span> Importar CSV</button>
+                <button class="btn-nav" onclick="app.exportExcel()"><span>📥</span> Exportar Excel</button>
+            </div>
+            <div class="sb-group">
+                <div class="sb-label">Equipes <span style="float:right; cursor:pointer; color:var(--primary)" onclick="app.addTeam()">+</span></div>
+                <ul class="team-list" id="teamList"></ul>
+            </div>
+        </div>
+        <div class="sb-footer">
+            <button class="btn-nav" onclick="app.toggleTheme()"><span>🌗</span> Modo Escuro</button>
+            <div style="margin-top:10px">v1.3.2 Intra</div>
+        </div>
+    </aside>
+
+    <main class="main">
+        <div id="stratPanel" class="strat-panel"><div class="month-cards" id="stratCards"></div></div>
+        <div id="covPanel" class="strat-panel">
+            <div style="padding:10px 20px; font-weight:700">Cobertura Média (06h - 23h)</div>
+            <div class="chart-wrap" id="covChart"></div>
+        </div>
+
+        <div class="toolbar">
+            <div class="date-nav">
+                <span class="arrow" onclick="app.moveMonth(-1)">‹</span>
+                <span id="lblMonth">...</span>
+                <span class="arrow" onclick="app.moveMonth(1)">›</span>
+            </div>
+            <div class="search-box">
+                <input type="text" id="searchInput" placeholder="Buscar... (Ctrl+K)" onkeyup="app.render()">
+            </div>
+        </div>
+
+        <div class="grid-wrap">
+            <div id="grid" class="grid"></div>
+        </div>
+    </main>
+</div>
+
+<div id="modalEmp" class="modal-overlay">
+    <div class="modal">
+        <div class="modal-head">Colaborador <button class="btn-g" onclick="app.closeModal('modalEmp')">✕</button></div>
+        <div class="modal-body">
+            <form id="fEmp" onsubmit="app.saveEmployee(event)">
+                <input type="hidden" id="eId">
+                <div class="row">
+                    <div class="col"><label>Nome</label><input type="text" id="eName" required></div>
+                    <div class="col"><label>Nascimento</label><input type="date" id="eDob"></div>
+                </div>
+                <div class="row">
+                    <div class="col"><label>Regra</label>
+                        <select id="eRule" onchange="app.toggleCustomRule()">
+                            <option value="6x1">6x1 (Rotativo)</option>
+                            <option value="5x2">5x2 (Fixo)</option>
+                            <option value="12x36">12x36</option>
+                            <option value="custom">Personalizado</option>
+                        </select>
+                    </div>
+                    <div class="col"><label>Início Ciclo</label><input type="date" id="eRef" required></div>
+                </div>
+                <div id="divCustomRule" class="row hidden">
+                    <div class="col"><label>Sequência (T=Trab, F=Folga)</label><input type="text" id="eCustomStr" placeholder="T,T,T,T,T,F"></div>
+                </div>
+                <div class="row" style="border-top:1px solid var(--border); padding-top:10px">
+                    <div class="col"><label>Entrada Padrão</label><input type="time" id="eStart" required value="09:00"></div>
+                    <div class="col"><label>Saída Padrão</label><input type="time" id="eEnd" required value="18:00"></div>
+                    <div class="col"><label>Intervalo(min)</label><input type="number" id="eBreak" value="60"></div>
+                </div>
+                <div style="margin-top:20px; display:flex; justify-content:space-between">
+                    <button type="button" class="btn-d btn" id="btnDelEmp" onclick="app.deleteEmployee()">Excluir</button>
+                    <button type="submit" class="btn-p btn">Salvar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div id="modalDay" class="modal-overlay">
+    <div class="modal" style="width:600px">
+        <div class="modal-head">Editar Dia <button class="btn-g" onclick="app.closeModal('modalDay')">✕</button></div>
+        <div class="modal-body">
+            <input type="hidden" id="dDate"><input type="hidden" id="dEmpId">
+            <div class="row">
+                <div class="col"><label>Situação</label>
+                    <select id="dType" onchange="app.toggleDayUI()">
+                        <option value="WORK">Trabalho</option>
+                        <option value="OFF">Folga</option>
+                        <option value="VACATION">Férias</option>
+                        <option value="SICK">Atestado</option>
+                        <option value="SWAP_REQ">Solicitar Troca</option>
+                    </select>
+                </div>
+            </div>
+            
+            <div id="dWorkUI">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px">
+                    <label>Timeline & Pausas</label>
+                    <button class="btn-g btn" style="padding:4px 8px; font-size:0.7rem" onclick="app.addIntraBlock()">+ Bloco</button>
+                </div>
+                
+                <div class="timeline-box">
+                    <div class="tl-bar" id="dIntraVis"></div>
+                    <div class="tl-list" id="dIntraList"></div>
+                    <div style="text-align:right; font-size:0.8rem; margin-top:5px; color:var(--text-muted)">
+                        Total Líquido: <strong id="dCalcTotal">00:00</strong>
+                    </div>
+                </div>
+            </div>
+
+            <div id="dSwapUI" class="hidden" style="background:var(--warning-bg); padding:10px; border-radius:4px; margin-bottom:10px">
+                <label>Com quem?</label><select id="dSwapTarget"></select>
+                <label style="margin-top:5px">Motivo</label><input type="text" id="dSwapReason">
+            </div>
+            
+            <div style="text-align:right; margin-top:15px; display:flex; gap:10px; justify-content:flex-end">
+                <button class="btn-g btn" onclick="app.resetDay()">Restaurar Original</button>
+                <button class="btn-p btn" onclick="app.saveDay()">Confirmar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="modalImport" class="modal-overlay">
+    <div class="modal">
+        <div class="modal-head">Importar CSV <button class="btn-g" onclick="app.closeModal('modalImport')">✕</button></div>
+        <div class="modal-body">
+            <p style="color:var(--text-muted); font-size:0.8rem">Cole: Nome,Regra,Ref,Entrada,Saida</p>
+            <textarea id="csvIn" rows="10" style="width:100%"></textarea>
+            <button class="btn-p btn" onclick="app.runImport()" style="margin-top:10px; width:100%">Processar</button>
+        </div>
+    </div>
+</div>
+
+<div id="modalTeam" class="modal-overlay">
+    <div class="modal" style="width:300px">
+        <div class="modal-head">Nova Equipe <button class="btn-g" onclick="app.closeModal('modalTeam')">✕</button></div>
+        <div class="modal-body">
+            <label>Nome</label><input type="text" id="tName">
+            <label style="margin-top:10px">Cor</label><input type="color" id="tColor" value="#39B54A">
+            <button class="btn-p btn" onclick="app.saveTeam()" style="margin-top:15px; width:100%">Criar</button>
+        </div>
+    </div>
+</div>
+
+<div id="modalVac" class="modal-overlay">
+    <div class="modal" style="width:700px">
+        <div class="modal-head">Férias <button class="btn-g" onclick="app.closeModal('modalVac')">✕</button></div>
+        <div class="modal-body">
+            <div class="row" style="background:var(--primary-light); padding:10px; border-radius:4px">
+                <div class="col"><label>Colaborador</label><select id="vEmp"></select></div>
+                <div class="col"><label>Início</label><input type="date" id="vStart"></div>
+                <div class="col"><label>Dias</label><input type="number" id="vDays" value="30"></div>
+                <div class="col" style="display:flex; align-items:flex-end"><button class="btn-p btn" onclick="app.addVacation()">Lançar</button></div>
+            </div>
+            <div id="vList" style="margin-top:10px"></div>
+        </div>
+    </div>
+</div>
+
+<div id="modalSwapApprove" class="modal-overlay">
+    <div class="modal" style="width:400px">
+        <div class="modal-head">Aprovar Troca?</div>
+        <div class="modal-body">
+            <p id="swapMsg"></p>
+            <div class="row">
+                <button class="btn-d btn col" onclick="app.rejectSwap()">Rejeitar</button>
+                <button class="btn-p btn col" onclick="app.approveSwap()">Aprovar</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+/** CORE V1.3.2 INTRA **/
+const DB_KEY = 'ag_v132_intra';
+const HOLIDAYS = ['2025-01-01','2025-04-21','2025-05-01','2025-09-07','2025-10-12','2025-11-02','2025-11-15','2025-12-25'];
+
+const db = {
+    data: { teams:[], emps:[], vacations:[], swaps:[], settings:{minStaff:2, theme:'light'} },
+    init() {
+        const s = localStorage.getItem(DB_KEY);
+        if(s) {
+            this.data = JSON.parse(s);
+            if(!this.data.teams) this.data.teams = [{id:'def', name:'Geral', color:'#39B54A'}];
+        } else {
+            this.data.teams = [{id:'def', name:'Geral', color:'#39B54A'}];
+            this.save();
+        }
+        if(this.data.settings.theme==='dark') document.body.classList.add('dark-mode');
+    },
+    save() { localStorage.setItem(DB_KEY, JSON.stringify(this.data)); app.render(); },
+    
+    // CRUD
+    saveEmp(e) {
+        if(!e.id) { e.id='e'+Date.now(); e.overrides={}; this.data.emps.push(e); }
+        else {
+            const idx = this.data.emps.findIndex(x=>x.id==e.id);
+            if(idx>-1) {
+                if(!this.data.emps[idx].overrides) this.data.emps[idx].overrides = {};
+                this.data.emps[idx] = { ...this.data.emps[idx], ...e, overrides: this.data.emps[idx].overrides };
+            }
+        }
+        this.save(); app.toast('Salvo com sucesso!');
+    },
+    delEmp(id) { this.data.emps = this.data.emps.filter(x=>x.id!=id); this.save(); },
+    saveTeam(t) { this.data.teams.push({id:'t'+Date.now(), ...t}); this.save(); },
+    delTeam(id) { if(id!='def'){ this.data.teams = this.data.teams.filter(x=>x.id!=id); this.save(); } },
+
+    setOvr(eid, dt, cfg) {
+        const e = this.data.emps.find(x=>x.id==eid);
+        if(e) {
+            if(!e.overrides) e.overrides = {};
+            if(!cfg) delete e.overrides[dt]; else e.overrides[dt] = cfg;
+            this.save();
+        }
+    },
+    
+    reqSwap(r) { this.data.swaps.push({...r, id:'s'+Date.now(), status:'PENDING'}); this.save(); },
+    approveSwap(sid) {
+        const s = this.data.swaps.find(x=>x.id==sid);
+        if(!s) return;
+        const r = this.data.emps.find(x=>x.id==s.reqId);
+        const t = this.data.emps.find(x=>x.id==s.targetId);
+        const ls1 = logic.getStatus(r, new Date(s.date));
+        const ls2 = logic.getStatus(t, new Date(s.date));
+        
+        this.setOvr(s.reqId, s.date, { ...ls2, src:'swap' });
+        this.setOvr(s.targetId, s.date, { ...ls1, src:'swap' });
+        s.status = 'APPROVED'; this.save();
+    }
+};
+
+const logic = {
+    getStatus(emp, date) {
+        const iso = date.toISOString().split('T')[0];
+        if(emp.overrides && emp.overrides[iso]) return { ...emp.overrides[iso] };
+        
+        const tDate = new Date(iso+'T12:00:00');
+        const rDate = new Date(emp.ref+'T12:00:00');
+        const diff = Math.floor((tDate - rDate)/86400000);
+        let off = false;
+        
+        if(emp.rule=='6x1') off = (((diff%7)+7)%7)===0;
+        else if(emp.rule=='5x2') { const w=date.getDay(); off=(w==0||w==6); }
+        else if(emp.rule=='12x36') off = (Math.abs(diff)%2)===0;
+        else if(emp.rule=='custom' && emp.customStr) {
+            const p = emp.customStr.split(',').map(x=>x.trim().toUpperCase());
+            if(p.length) off = (p[((diff%p.length)+p.length)%p.length]==='F');
+        }
+        
+        if(off) return { type:'OFF' };
+        return { type:'WORK', start:emp.sStart, end:emp.sEnd, break:emp.break||60 };
+    },
+    
+    getCoverage(date, emps) {
+        const slots = new Array(34).fill(0);
+        emps.forEach(e => {
+            const s = this.getStatus(e, date);
+            if(s.type=='WORK') {
+                const [h1,m1] = s.start.split(':').map(Number);
+                const [h2,m2] = s.end.split(':').map(Number);
+                let start = (h1-6)*2 + (m1>=30?1:0);
+                let end = (h2-6)*2 + (m2>=30?1:0);
+                for(let i=Math.max(0,start); i<Math.min(34,end); i++) slots[i]++;
+            }
+        });
+        return slots;
+    }
+};
+
+const app = {
+    curDate: new Date(),
+    curTeam: 'def',
+    pendingSwap: null,
+    editingIntra: [], // Intrahorasi
+    
+    init() {
+        db.init();
+        document.addEventListener('keydown', e => { if(e.ctrlKey && e.key=='k') { e.preventDefault(); document.getElementById('searchInput').focus(); } });
+        this.render();
+    },
+    
+    render() {
+        const tl = document.getElementById('teamList'); tl.innerHTML='';
+        db.data.teams.forEach(t => {
+            const act = t.id==this.curTeam ? 'active' : '';
+            tl.innerHTML += `<li class="team-item ${act}" onclick="app.setTeam('${t.id}')" style="border-left-color:${t.color}">
+                <span><span class="team-dot" style="background:${t.color}"></span>${t.name}</span>
+                ${t.id!='def' ? `<small onclick="app.delTeam(event,'${t.id}')">×</small>` : ''}
+            </li>`;
+        });
+
+        const grid = document.getElementById('grid'); grid.innerHTML='';
+        const y = this.curDate.getFullYear();
+        const m = this.curDate.getMonth();
+        const dim = new Date(y, m+1, 0).getDate();
+        const today = new Date();
+        const isCur = (today.getMonth()==m && today.getFullYear()==y);
+        
+        const filter = document.getElementById('searchInput').value.toLowerCase();
+        const emps = db.data.emps.filter(e => e.teamId==this.curTeam && e.name.toLowerCase().includes(filter));
+        
+        document.getElementById('lblMonth').innerText = new Date(y,m,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+        grid.style.gridTemplateColumns = `200px repeat(${dim}, minmax(40px, 1fr))`;
+        
+        grid.innerHTML += `<div class="cell h-corner">COLABORADOR</div>`;
+        const wds = ['D','S','T','Q','Q','S','S'];
+        for(let d=1; d<=dim; d++) {
+            const dt = new Date(y,m,d);
+            const iso = dt.toISOString().split('T')[0];
+            const isT = (isCur && d==today.getDate());
+            grid.innerHTML += `<div class="cell h-col ${dt.getDay()==0||dt.getDay()==6?'weekend':''} ${HOLIDAYS.includes(iso)?'holiday':''} ${isT?'today-col':''}">
+                ${isT?'<div class="today-flag">HOJE</div>':''}
+                <strong>${d}</strong><span>${wds[dt.getDay()]}</span>
+            </div>`;
+        }
+        
+        emps.forEach(e => {
+            const team = db.data.teams.find(t=>t.id==e.teamId);
+            grid.innerHTML += `<div class="cell h-row" style="border-left-color:${team?team.color:'transparent'}">
+                <span>${e.name}</span><span style="cursor:pointer" onclick="app.editEmp('${e.id}')">⚙️</span>
+            </div>`;
+            
+            for(let d=1; d<=dim; d++) {
+                const dt = new Date(y,m,d);
+                const iso = dt.toISOString().split('T')[0];
+                const s = logic.getStatus(e, dt);
+                
+                let h='';
+                const sw = db.data.swaps.find(x=>x.reqId==e.id && x.date==iso && x.status=='PENDING');
+                if(sw) {
+                    h = `<div class="bdg bdg-swap" onclick="event.stopPropagation();app.openSwap('${sw.id}')">TROCA?</div>`;
+                } else {
+                    if(s.type=='WORK') {
+                        h=`<div class="t-main">${s.start}</div><div class="t-sub">${s.end}</div>`;
+                        // Visual hint for adjusted intra
+                        if(s.intra) h+= `<div style="width:6px; height:6px; background:#3B82F6; border-radius:50%; position:absolute; bottom:2px; right:2px"></div>`;
+                    }
+                    else if(s.type=='OFF') h=`<div class="bdg b-off">F</div>`;
+                    else if(s.type=='VACATION') h=`<div class="bdg bdg-vac">FÉR</div>`;
+                    else if(s.type=='SICK') h=`<div class="bdg bdg-sick">ATS</div>`;
+                    else if(s.type=='SWAP_REQ') h=`<div class="bdg bdg-swap">REQ</div>`;
+                }
+                
+                if(e.dob) {
+                    const dob = new Date(e.dob);
+                    if(dob.getDate()==d && dob.getMonth()==m) h+=`<div style="font-size:1rem; position:absolute; top:-5px; right:-5px">🎂</div>`;
+                }
+
+                grid.innerHTML += `<div class="cell ${dt.getDay()==0||dt.getDay()==6?'weekend':''}">
+                    <div class="shift" onclick="app.editDay('${e.id}','${iso}')">${h}</div>
+                </div>`;
+            }
+        });
+        
+        this.renderStats();
+        this.renderChart();
+    },
+    
+    // Day Edit & Intra Logic
+    editDay(eid, iso) {
+        document.getElementById('modalDay').classList.add('open');
+        document.getElementById('dDate').value = iso;
+        document.getElementById('dEmpId').value = eid;
+        document.getElementById('dDateDisp').innerText = iso.split('-').reverse().join('/');
+        
+        const emp = db.data.emps.find(x=>x.id==eid);
+        const s = logic.getStatus(emp, new Date(iso));
+        
+        document.getElementById('dType').value = s.type=='WORK'?'WORK':(s.type||'OFF');
+        
+        // Initialize Intra Timeline
+        if(s.type === 'WORK') {
+            if(s.intra) {
+                this.editingIntra = JSON.parse(JSON.stringify(s.intra)); // Clone
+            } else {
+                // Auto-generate default blocks if none exist
+                this.editingIntra = this.genDefaultIntra(s.start, s.end, s.break);
+            }
+        } else {
+            this.editingIntra = [];
+        }
+        
+        this.toggleDayUI();
+        this.renderIntraUI();
+        
+        // Populate Swaps
+        const sel = document.getElementById('dSwapTarget'); sel.innerHTML='';
+        db.data.emps.filter(x=>x.teamId==this.curTeam && x.id!=eid).forEach(x=>{
+            sel.innerHTML+=`<option value="${x.id}">${x.name}</option>`;
+        });
+    },
+    
+    genDefaultIntra(start, end, brk) {
+        const [h1,m1] = start.split(':').map(Number);
+        const [h2,m2] = end.split(':').map(Number);
+        let sM = h1*60+m1;
+        let eM = h2*60+m2;
+        if(eM < sM) eM += 1440;
+        
+        const mid = sM + Math.floor((eM-sM)/2);
+        const bStart = mid - (brk/2);
+        const bEnd = mid + (brk/2);
+        
+        const toTime = (min) => {
+            let h = Math.floor(min/60)%24;
+            let m = Math.floor(min%60);
+            return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
+        };
+        
+        return [
+            { start: start, end: toTime(bStart), type: 'WORK' },
+            { start: toTime(bStart), end: toTime(bEnd), type: 'LUNCH' },
+            { start: toTime(bEnd), end: end, type: 'WORK' }
+        ];
+    },
+    
+    renderIntraUI() {
+        const list = document.getElementById('dIntraList');
+        const vis = document.getElementById('dIntraVis');
+        list.innerHTML = ''; vis.innerHTML = '';
+        let totalMins = 0;
+        
+        this.editingIntra.forEach((b, idx) => {
+            // Visual Bar
+            const [h1,m1] = b.start.split(':').map(Number);
+            const [h2,m2] = b.end.split(':').map(Number);
+            let dur = (h2*60+m2) - (h1*60+m1);
+            if(dur<0) dur+=1440;
+            
+            const seg = document.createElement('div');
+            seg.className = `tl-seg bg-${b.type.toLowerCase()}`;
+            seg.style.flexGrow = dur;
+            vis.appendChild(seg);
+            
+            if(b.type === 'WORK') totalMins += dur;
+            
+            // List Item
+            const item = document.createElement('div');
+            item.className = 'tl-item';
+            item.innerHTML = `
+                <input type="time" value="${b.start}" onchange="app.updIntra(${idx},'start',this.value)">
+                <span>às</span>
+                <input type="time" value="${b.end}" onchange="app.updIntra(${idx},'end',this.value)">
+                <select onchange="app.updIntra(${idx},'type',this.value)">
+                    <option value="WORK" ${b.type=='WORK'?'selected':''}>Trabalho</option>
+                    <option value="LUNCH" ${b.type=='LUNCH'?'selected':''}>Almoço</option>
+                    <option value="BREAK" ${b.type=='BREAK'?'selected':''}>Pausa</option>
+                    <option value="OTHER" ${b.type=='OTHER'?'selected':''}>Outro</option>
+                </select>
+                <button class="btn-d" style="padding:2px 6px" onclick="app.delIntra(${idx})">×</button>
+            `;
+            list.appendChild(item);
+        });
+        
+        const h = Math.floor(totalMins/60);
+        const m = totalMins%60;
+        document.getElementById('dCalcTotal').innerText = `${h}h ${m}m`;
+    },
+    
+    updIntra(i, f, v) { this.editingIntra[i][f] = v; this.renderIntraUI(); },
+    addIntraBlock() { this.editingIntra.push({start:'12:00', end:'13:00', type:'WORK'}); this.renderIntraUI(); },
+    delIntra(i) { this.editingIntra.splice(i, 1); this.renderIntraUI(); },
+
+    toggleDayUI() {
+        const t = document.getElementById('dType').value;
+        document.getElementById('dWorkUI').className = t=='WORK'?'':'hidden';
+        document.getElementById('dSwapUI').className = t=='SWAP_REQ'?'':'hidden';
+        if(t=='WORK' && this.editingIntra.length===0) {
+             // Fallback init if switching type
+             this.editingIntra = [{start:'09:00', end:'18:00', type:'WORK'}];
+             this.renderIntraUI();
+        }
+    },
+    
+    saveDay() {
+        const t = document.getElementById('dType').value;
+        const eid = document.getElementById('dEmpId').value;
+        const dt = document.getElementById('dDate').value;
+        
+        if(t=='SWAP_REQ') {
+            db.reqSwap({ reqId:eid, targetId:document.getElementById('dSwapTarget').value, date:dt, reason:document.getElementById('dSwapReason').value, type:t });
+            this.toast('Solicitação Enviada');
+        } else {
+            const cfg = { type:t };
+            if(t=='WORK') { 
+                // Determine limits from intra
+                if(this.editingIntra.length > 0) {
+                    const sorted = [...this.editingIntra].sort((a,b) => a.start.localeCompare(b.start));
+                    cfg.start = sorted[0].start;
+                    cfg.end = sorted[sorted.length-1].end;
+                    cfg.intra = this.editingIntra;
+                } else {
+                    cfg.start = '00:00'; cfg.end = '00:00';
+                }
+            }
+            db.setOvr(eid, dt, cfg);
+        }
+        this.closeModal('modalDay');
+    },
+    resetDay() { db.setOvr(document.getElementById('dEmpId').value, document.getElementById('dDate').value, null); this.closeModal('modalDay'); },
+    
+    // ... Rest of the functions (Employee, Utils, Stats) remain the same ...
+    editEmp(id) {
+        document.getElementById('fEmp').reset();
+        document.getElementById('modalEmp').classList.add('open');
+        if(!id) {
+            document.getElementById('eId').value='';
+            document.getElementById('eRef').value=new Date().toISOString().split('T')[0];
+            document.getElementById('btnDelEmp').style.display='none';
+        } else {
+            const e = db.data.emps.find(x=>x.id==id);
+            document.getElementById('eId').value=e.id;
+            document.getElementById('eName').value=e.name;
+            document.getElementById('eDob').value=e.dob||'';
+            document.getElementById('eRule').value=e.rule;
+            document.getElementById('eCustomStr').value=e.customStr||'';
+            document.getElementById('eRef').value=e.ref;
+            document.getElementById('eStart').value=e.sStart;
+            document.getElementById('eEnd').value=e.sEnd;
+            document.getElementById('btnDelEmp').style.display='block';
+        }
+        this.toggleCustomRule();
+    },
+    toggleCustomRule() { document.getElementById('divCustomRule').className = document.getElementById('eRule').value=='custom'?'row':'hidden'; },
+    saveEmployee(e) {
+        e.preventDefault();
+        db.saveEmp({
+            id: document.getElementById('eId').value,
+            name: document.getElementById('eName').value,
+            dob: document.getElementById('eDob').value,
+            teamId: this.curTeam,
+            rule: document.getElementById('eRule').value,
+            customStr: document.getElementById('eCustomStr').value,
+            ref: document.getElementById('eRef').value,
+            sStart: document.getElementById('eStart').value,
+            sEnd: document.getElementById('eEnd').value,
+            break: document.getElementById('eBreak').value
+        });
+        this.closeModal('modalEmp');
+    },
+    deleteEmployee() { if(confirm('Excluir?')) { db.delEmp(document.getElementById('eId').value); this.closeModal('modalEmp'); } },
+    openSwap(sid) {
+        this.pendingSwap = sid;
+        const s = db.data.swaps.find(x=>x.id==sid);
+        const req = db.data.emps.find(x=>x.id==s.reqId);
+        const tgt = db.data.emps.find(x=>x.id==s.targetId);
+        document.getElementById('swapMsg').innerText = `${req.name} deseja trocar com ${tgt.name} em ${s.date}.\nMotivo: ${s.reason}`;
+        document.getElementById('modalSwapApprove').classList.add('open');
+    },
+    approveSwap() { db.approveSwap(this.pendingSwap); this.closeModal('modalSwapApprove'); },
+    rejectSwap() { const i=db.data.swaps.findIndex(x=>x.id==this.pendingSwap); if(i>-1) db.data.swaps[i].status='REJECTED'; db.save(); this.closeModal('modalSwapApprove'); },
+    setTeam(id) { this.curTeam=id; this.render(); },
+    moveMonth(d) { this.curDate.setMonth(this.curDate.getMonth()+d); this.render(); },
+    toggleTheme() { document.body.classList.toggle('dark-mode'); db.data.settings.theme = document.body.classList.contains('dark-mode')?'dark':'light'; db.save(); },
+    toggleStratView() { document.getElementById('stratPanel').classList.toggle('open'); },
+    toggleCoverageChart() { document.getElementById('covPanel').classList.toggle('open'); },
+    closeModal(id) { document.getElementById(id).classList.remove('open'); },
+    toast(m) { const t=document.createElement('div'); t.className='toast'; t.innerText=m; document.getElementById('toast-box').appendChild(t); setTimeout(()=>t.remove(),3000); },
+    addTeam() { document.getElementById('modalTeam').classList.add('open'); },
+    saveTeam() { db.saveTeam({ name:document.getElementById('tName').value, color:document.getElementById('tColor').value }); this.closeModal('modalTeam'); },
+    delTeam(e,id) { e.stopPropagation(); if(confirm('Apagar equipe?')) db.delTeam(id); },
+    openVacationManager() {
+        const s = document.getElementById('vEmp'); s.innerHTML='';
+        db.data.emps.filter(x=>x.teamId==this.curTeam).forEach(x=>s.innerHTML+=`<option value="${x.id}">${x.name}</option>`);
+        document.getElementById('modalVac').classList.add('open');
+        this.renderVacList();
+    },
+    addVacation() {
+        const eid = document.getElementById('vEmp').value;
+        const start = document.getElementById('vStart').value;
+        const days = document.getElementById('vDays').value;
+        if(eid && start) {
+            db.data.vacations.push({id:'v'+Date.now(), eid, start, days});
+            const dt = new Date(start);
+            for(let i=0; i<days; i++) {
+                const iso = new Date(dt); iso.setDate(dt.getDate()+i);
+                db.setOvr(eid, iso.toISOString().split('T')[0], {type:'VACATION'});
+            }
+            this.renderVacList(); this.toast('Férias lançadas');
+        }
+    },
+    renderVacList() {
+        const tb = document.getElementById('vList'); tb.innerHTML='';
+        db.data.vacations.forEach(v => {
+            const e = db.data.emps.find(x=>x.id==v.eid);
+            if(e) tb.innerHTML += `<div style="padding:5px; border-bottom:1px solid #eee">${e.name}: ${v.start} (${v.days}d)</div>`;
+        });
+    },
+    openImport() { document.getElementById('modalImport').classList.add('open'); },
+    runImport() {
+        const txt = document.getElementById('csvIn').value;
+        let c=0;
+        txt.split('\n').forEach(l => {
+            if(!l.includes(',')) return;
+            const [n,r,ref,s,e] = l.split(',');
+            if(n) { db.saveEmp({id:'e'+Date.now()+Math.random(), name:n, rule:r||'6x1', ref:ref||'2025-01-01', sStart:s||'09:00', sEnd:e||'18:00', teamId:this.curTeam}); c++; }
+        });
+        this.closeModal('modalImport'); this.toast(c+' Importados');
+    },
+    exportExcel() {
+        let csv = "Nome,Data,Dia,Status,Entrada,Saida\n";
+        const dim = new Date(this.curDate.getFullYear(), this.curDate.getMonth()+1, 0).getDate();
+        db.data.emps.filter(x=>x.teamId==this.curTeam).forEach(e => {
+            for(let d=1; d<=dim; d++) {
+                const dt = new Date(this.curDate.getFullYear(), this.curDate.getMonth(), d);
+                const s = logic.getStatus(e, dt);
+                csv += `${e.name},${dt.toLocaleDateString()},${dt.getDay()},${s.type},${s.start||''},${s.end||''}\n`;
+            }
+        });
+        const blob = new Blob([csv], {type:'text/csv'});
+        const a = document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='escala.csv'; a.click();
+    },
+    copyLastMonth() {
+        if(!confirm('Copiar ajustes do mês passado?')) return;
+        const curM = this.curDate.getMonth(); const curY = this.curDate.getFullYear();
+        const prevD = new Date(this.curDate); prevD.setMonth(prevD.getMonth()-1);
+        const pM = prevD.getMonth(); const pY = prevD.getFullYear();
+        db.data.emps.forEach(e => {
+            Object.keys(e.overrides).forEach(k => {
+                if(k.startsWith(`${pY}-${String(pM+1).padStart(2,'0')}`)) {
+                    const newK = `${curY}-${String(curM+1).padStart(2,'0')}-${k.split('-')[2]}`;
+                    if(!e.overrides[newK]) e.overrides[newK] = e.overrides[k];
+                }
+            });
+        });
+        db.save(); this.toast('Copiado!');
+    },
+    renderStats() {
+        const box = document.getElementById('stratCards'); box.innerHTML='';
+        for(let i=0; i<6; i++) {
+            const dt = new Date(this.curDate); dt.setMonth(dt.getMonth()+i);
+            const mN = dt.toLocaleDateString('pt-BR',{month:'short'});
+            box.innerHTML += `<div class="m-card" onclick="app.moveMonth(${i})"><span class="mc-title">${mN.toUpperCase()}</span><div class="mc-stat"><span>Prev:</span> <b>OK</b></div></div>`;
+        }
+    },
+    renderChart() {
+        const ch = document.getElementById('covChart'); ch.innerHTML='';
+        const emps = db.data.emps.filter(x=>x.teamId==this.curTeam);
+        const dim = new Date(this.curDate.getFullYear(), this.curDate.getMonth()+1, 0).getDate();
+        let sum = new Array(34).fill(0);
+        for(let d=1; d<=dim; d++) {
+            const slots = logic.getCoverage(new Date(this.curDate.getFullYear(), this.curDate.getMonth(), d), emps);
+            for(let k=0; k<34; k++) sum[k]+=slots[k];
+        }
+        const avg = sum.map(x=>x/dim);
+        const max = Math.max(...avg, 5);
+        avg.forEach((v,i) => {
+            ch.innerHTML += `<div class="bar-col"><div class="bar" style="height:${(v/max)*100}%" title="${v.toFixed(1)}"></div></div>`;
+        });
+    }
+};
+
+app.init();
+</script>
+</body>
+</html>
+'@
+
+[System.IO.File]::WriteAllText($OutputPath, $HtmlContent, [System.Text.UTF8Encoding]::new($false))
+Invoke-Item $OutputPath
